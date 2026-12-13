@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quest Field Capture</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font: 18px/1.5 system-ui, sans-serif; background:#111; color:#eee; margin:0; padding:24px; max-width:860px; }
+  h1 { font-size:24px; margin:0 0 12px; }
+  fieldset { border:1px solid #333; border-radius:10px; margin:14px 0; padding:12px 16px; }
+  legend { color:#aaa; padding:0 6px; }
+  label { display:block; margin:6px 0; }
+  button { font-size:20px; padding:14px 22px; border-radius:10px; border:0; background:#e33; color:#fff; margin:6px 8px 6px 0; }
+  button.secondary { background:#335; }
+  button:disabled { opacity:.4; }
+  select { font-size:16px; padding:6px; background:#222; color:#eee; border:1px solid #444; }
+  video { width:320px; border-radius:8px; background:#000; display:block; margin-top:8px; }
+  #log { white-space:pre-wrap; font:14px/1.4 ui-monospace, monospace; background:#000; padding:10px; border-radius:8px; max-height:260px; overflow:auto; }
+  #downloads a { display:block; font-size:20px; color:#6cf; margin:8px 0; }
+  ol { padding-left:22px; } li { margin:4px 0; }
+  .muted { color:#999; font-size:15px; }
+</style>
+</head>
+<body>
+<h1>Quest Field Capture</h1>
+<p class="muted">머리 포즈(6DoF)를 기록하고, 원하면 패스스루 카메라 영상도 직접 녹화합니다. 트리거(또는 핀치)를 누를 때마다 화면 흰색 플래시와 처프음이 나는 "슬레이트"가 찍혀서, 나중에 영상·포즈·H6 오디오를 맞추는 기준점이 됩니다.</p>
+
+<fieldset>
+  <legend>녹화 방식</legend>
+  <label><input type="radio" name="mode" value="native" checked> A. Quest 기본 녹화 + 이 페이지는 포즈만 기록 (권장: 1080p, 설정 간단)</label>
+  <label><input type="radio" name="mode" value="camera"> B. 이 페이지가 패스스루 카메라를 직접 녹화 (WebM, 카메라 권한 필요)</label>
+  <div id="cameraBox" hidden>
+    <button class="secondary" id="btnCam">카메라 준비</button>
+    <select id="camSelect"></select>
+    <video id="preview" muted playsinline autoplay></video>
+  </div>
+</fieldset>
+
+<fieldset>
+  <legend>옵션</legend>
+  <label><input type="checkbox" id="optChirp" checked> 슬레이트에 처프음 재생 (H6가 이 소리를 들어야 싱크가 쉬워짐)</label>
+  <label><input type="checkbox" id="optFlash" checked> 슬레이트에 흰색 플래시 (A 방식에서 영상↔포즈 싱크용)</label>
+</fieldset>
+
+<button id="btnStart" disabled>XR 시작</button>
+
+<fieldset>
+  <legend>순서 (A 방식)</legend>
+  <ol>
+    <li>H6 녹음 시작 (헤드셋 스피커 소리가 들리는 거리에)</li>
+    <li>Quest 녹화 시작 (Meta 버튼 + 트리거 1~3초, 또는 Meta 메뉴 → 카메라 → 녹화)</li>
+    <li>[XR 시작] → 패스스루 화면으로 전환됨</li>
+    <li><b>트리거(또는 핀치) 짧게 1번</b> = 시작 슬레이트 (번쩍 + 처프)</li>
+    <li>자유롭게 걷고 둘러보며 촬영</li>
+    <li><b>짧게 1번</b> = 끝 슬레이트</li>
+    <li><b>1.5초 길게 누르기</b>(붉은 막이 차오름) 또는 그립 버튼 = 종료</li>
+    <li>Quest 녹화 정지</li>
+    <li>아래에 생기는 링크로 pose JSON 저장</li>
+  </ol>
+  <p class="muted">B 방식은 3번이 필요 없습니다. 종료하면 영상(WebM)과 pose JSON 링크가 같이 생깁니다.</p>
+</fieldset>
+
+<div id="downloads"></div>
+<div id="log"></div>
+
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const logEl = $('#log');
+function log(...a){ const s=a.join(' '); console.log(s); logEl.textContent += s+'\n'; logEl.scrollTop=1e9; }
+
+let mode = 'native';
+let camStream = null;
+document.querySelectorAll('input[name=mode]').forEach(r => r.onchange = () => {
+  mode = document.querySelector('input[name=mode]:checked').value;
+  $('#cameraBox').hidden = mode !== 'camera';
+  updateStart();
+});
+
+async function checkXR(){
+  if (!navigator.xr) { log('WebXR 없음: Quest 브라우저에서 HTTPS 주소로 열어야 합니다.'); return false; }
+  const ok = await navigator.xr.isSessionSupported('immersive-ar').catch(()=>false);
+  log(ok ? 'immersive-ar 지원됨' : 'immersive-ar 미지원');
+  return ok;
+}
+let xrOK = false;
+checkXR().then(ok => { xrOK = ok; updateStart(); });
+function updateStart(){ $('#btnStart').disabled = !xrOK || (mode==='camera' && !camStream); }
+
+// ---------- camera (mode B) ----------
+async function openCamera(deviceId){
+  if (camStream) camStream.getTracks().forEach(t=>t.stop());
+  const video = { width:{ideal:1280}, height:{ideal:960}, frameRate:{ideal:30} };
+  if (deviceId) video.deviceId = { exact: deviceId };
+  camStream = await navigator.mediaDevices.getUserMedia({
+    video,
+    audio: { echoCancellation:false, noiseSuppression:false, autoGainControl:false }
+  });
+  $('#preview').srcObject = camStream;
+  const vt = camStream.getVideoTracks()[0];
+  log('카메라:', vt.label, JSON.stringify(vt.getSettings()));
+  const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
+  const sel = $('#camSelect'); const cur = vt.getSettings().deviceId;
+  sel.innerHTML = devs.map(d=>`<option value="${d.deviceId}" ${d.deviceId===cur?'selected':''}>${d.label||d.deviceId.slice(0,8)}</option>`).join('');
+  updateStart();
+}
+$('#btnCam').onclick = () => openCamera().catch(e=>log('카메라 실패:', e.name, e.message));
+$('#camSelect').onchange = e => openCamera(e.target.value).catch(e=>log('카메라 실패:', e.message));
+
+// ---------- recording state ----------
+let poseBuf = [];           // flat: t, px,py,pz, qx,qy,qz,qw
+let slates = [];            // performance.now() ms when slate fired
+let events = [];            // visibility changes, reference-space resets, end gesture
+let holdStart = null, holdTimer = null;
+let flashUntil = 0;
+let recorder = null, recChunks = [], recStart = null, recMime = '';
+let audioCtx = null;
+let sessionInfo = {};
+
+function chirp(){
+  if (!audioCtx || !$('#optChirp').checked) return;
+  const t0 = audioCtx.currentTime + 0.01, dur = 0.25;
+  const osc = audioCtx.createOscillator(), g = audioCtx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(800, t0);
+  osc.frequency.linearRampToValueAtTime(4000, t0+dur);
+  g.gain.setValueAtTime(0, t0);
+  g.gain.linearRampToValueAtTime(1, t0+0.01);
+  g.gain.setValueAtTime(1, t0+dur-0.02);
+  g.gain.linearRampToValueAtTime(0, t0+dur);
+  osc.connect(g).connect(audioCtx.destination);
+  osc.start(t0); osc.stop(t0+dur+0.02);
+}
+
+function slate(){
+  const t = performance.now();
+  slates.push(t);
+  if ($('#optFlash').checked) flashUntil = t + 300;
+  chirp();
+  log(`슬레이트 #${slates.length} @ ${t.toFixed(1)} ms`);
+}
+
+$('#btnStart').onclick = async () => {
+  // AudioContext and requestSession must run inside the click gesture.
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  let session;
+  try {
+    session = await navigator.xr.requestSession('immersive-ar', { optionalFeatures:['local-floor'] });
+  } catch(e){ log('XR 세션 실패:', e.message); return; }
+
+  poseBuf = []; slates = []; events = []; recChunks = []; recStart = null; flashUntil = 0;
+  $('#downloads').innerHTML = '';
+
+  const canvas = document.createElement('canvas');
+  const gl = canvas.getContext('webgl2', { xrCompatible:true, alpha:true, antialias:false });
+  await gl.makeXRCompatible();
+  session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl, { alpha:true }) });
+
+  let refSpace, refType = 'local-floor';
+  try { refSpace = await session.requestReferenceSpace('local-floor'); }
+  catch { refType = 'local'; refSpace = await session.requestReferenceSpace('local'); }
+  sessionInfo = { refSpace: refType, blendMode: session.environmentBlendMode, startedAt: new Date().toISOString(),
+                  timeOriginEpochMs: performance.timeOrigin, userAgent: navigator.userAgent };
+  log('XR 시작. 기준공간:', refType, ' blend:', session.environmentBlendMode);
+
+  if (mode === 'camera' && camStream){
+    recMime = ['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm','video/mp4']
+              .find(m => MediaRecorder.isTypeSupported(m)) || '';
+    recorder = new MediaRecorder(camStream, { mimeType: recMime, videoBitsPerSecond: 12e6, audioBitsPerSecond: 256e3 });
+    recorder.ondataavailable = e => { if (e.data.size) recChunks.push(e.data); };
+    recorder.onstart = () => { recStart = performance.now(); log('카메라 녹화 시작 @', recStart.toFixed(1)); };
+    recorder.start(1000);
+    const vt = camStream.getVideoTracks()[0];
+    sessionInfo.camera = { label: vt.label, settings: vt.getSettings(),
+                           capabilities: vt.getCapabilities ? vt.getCapabilities() : null, mime: recMime };
+  }
+
+  // Short press (trigger or pinch, < 0.7 s) = slate. Hold 1.5 s = finish (works with hand tracking too).
+  session.addEventListener('selectstart', () => {
+    holdStart = performance.now();
+    holdTimer = setTimeout(() => {
+      holdTimer = null; holdStart = null;
+      events.push({ type:'end_gesture', t: performance.now() });
+      session.end();
+    }, 1500);
+  });
+  session.addEventListener('selectend', () => {
+    if (holdTimer){
+      clearTimeout(holdTimer); holdTimer = null;
+      if (performance.now() - holdStart < 700) slate();
+    }
+    holdStart = null;
+  });
+  session.addEventListener('squeeze', () => session.end());
+  session.addEventListener('visibilitychange', () => {
+    events.push({ type:'visibility', t: performance.now(), state: session.visibilityState });
+    log('visibility:', session.visibilityState);
+  });
+  refSpace.addEventListener('reset', e => {
+    const tr = e.transform;
+    events.push({ type:'reset', t: performance.now(),
+      transform: tr ? { p:[tr.position.x, tr.position.y, tr.position.z],
+                        q:[tr.orientation.x, tr.orientation.y, tr.orientation.z, tr.orientation.w] } : null });
+    log('기준공간 리셋(리센터/트래킹 재설정) 감지');
+  });
+  session.addEventListener('end', finish);
+
+  let loggedProj = false;
+  const onFrame = (time, frame) => {
+    session.requestAnimationFrame(onFrame);
+    const pose = frame.getViewerPose(refSpace);
+    if (pose){
+      const p = pose.transform.position, q = pose.transform.orientation;
+      poseBuf.push(time, p.x, p.y, p.z, q.x, q.y, q.z, q.w);
+      if (!loggedProj){
+        loggedProj = true;
+        sessionInfo.views = pose.views.map(v => ({ eye: v.eye, projectionMatrix: Array.from(v.projectionMatrix) }));
+      }
+    }
+    const layer = session.renderState.baseLayer;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+    const now = performance.now();
+    if (now < flashUntil) gl.clearColor(1,1,1,1);
+    else if (holdStart !== null && now - holdStart > 700)        // holding: red veil grows until exit
+      gl.clearColor(0.8, 0, 0, Math.min(0.6, (now - holdStart - 700) / 800 * 0.6));
+    else gl.clearColor(0,0,0,0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  };
+  session.requestAnimationFrame(onFrame);
+};
+
+function link(blob, name){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  a.textContent = `⬇ ${name}  (${(blob.size/1e6).toFixed(1)} MB)`;
+  $('#downloads').appendChild(a);
+}
+
+async function finish(){
+  log('XR 종료. 포즈 샘플 수:', poseBuf.length/8);
+  const stamp = new Date().toISOString().replace(/[:.]/g,'-').slice(0,19);
+  if (recorder && recorder.state !== 'inactive'){
+    await new Promise(res => { recorder.onstop = res; recorder.stop(); });
+    const ext = recMime.includes('mp4') ? 'mp4' : 'webm';
+    link(new Blob(recChunks, { type: recMime || 'video/webm' }), `quest_cam_${stamp}.${ext}`);
+  }
+  const out = {
+    format: 'quest-field-capture/2',
+    mode,
+    info: sessionInfo,
+    columns: ['t_ms','px','py','pz','qx','qy','qz','qw'],
+    poses: poseBuf,
+    slates_ms: slates,
+    events,
+    recorder_start_ms: recStart,
+    note: 't_ms is performance.now(); orientation maps view space to the reference space (WebXR: -Z forward, +Y up).'
+  };
+  link(new Blob([JSON.stringify(out)], { type:'application/json' }), `quest_pose_${stamp}.json`);
+  log('저장 링크를 눌러 다운로드하세요 (헤드셋의 Download 폴더로 저장됨).');
+}
+</script>
+</body>
+</html>
