@@ -50,7 +50,7 @@
   <legend>옵션</legend>
   <label><input type="checkbox" id="optChirp" checked> 슬레이트에 처프음 재생 (H6 싱크에 필요, 켜 두세요)</label>
   <label><input type="checkbox" id="optQuietClicks"> 클릭 표시 모드: 처프음은 첫 슬레이트에만, 이후 클릭은 소리 없이 진동으로만 표시 (게임 패러디 촬영용)</label>
-  <label><input type="checkbox" id="optHands" checked> 손 관절 기록 (손바닥 위에 CG를 올릴 때 사용)</label>
+  <label><input type="checkbox" id="optHands" checked> 손 관절 기록 (손바닥 위에 CG를 올릴 때 사용). 컨트롤러 위치는 항상 기록됩니다</label>
   <label><input type="checkbox" id="optFlash"> 슬레이트에 흰색 플래시 (A 방식에서만 필요)</label>
   <label><input type="checkbox" id="optAutoStop" checked> 10분이 되면 자동으로 종료·저장 (브라우저 메모리 보호)</label>
 </fieldset>
@@ -138,6 +138,7 @@ $('#camSelect').onchange = e => openCamera(e.target.value).catch(e=>log('카메�
 // ---------- recording state ----------
 let poseBuf = [];           // flat: t, px,py,pz, qx,qy,qz,qw
 let handBuf = { left: [], right: [] };   // t, wrist px py pz qx qy qz qw, middle-knuckle px py pz
+let ctrlBuf = { left: [], right: [] };   // t, controller grip px py pz qx qy qz qw
 let slates = [];            // performance.now() ms when slate fired
 let events = [];            // visibility changes, reference-space resets, end gesture
 let flashUntil = 0;
@@ -191,7 +192,7 @@ $('#btnStart').onclick = async () => {
     window.__xrs = session;
   } catch(e){ log('XR 세션 실패:', e.message); return; }
 
-  poseBuf = []; handBuf = { left: [], right: [] }; slates = []; events = []; recChunks = []; recStart = null; flashUntil = 0; exitProgress = 0;
+  poseBuf = []; handBuf = { left: [], right: [] }; ctrlBuf = { left: [], right: [] }; slates = []; events = []; recChunks = []; recStart = null; flashUntil = 0; exitProgress = 0;
   startDate = new Date();
   $('#downloads').innerHTML = '';
 
@@ -288,6 +289,10 @@ $('#btnStart').onclick = async () => {
         prevAX.set(src, ax);
         if (gp.buttons[5] && gp.buttons[5].pressed) anyBY = true;
       }
+      if (!src.hand && src.gripSpace && (src.handedness === 'left' || src.handedness === 'right')){
+        const g = frame.getPose(src.gripSpace, refSpace);
+        if (g){ const a = g.transform.position, o = g.transform.orientation; ctrlBuf[src.handedness].push(time, a.x, a.y, a.z, o.x, o.y, o.z, o.w); }
+      }
       if (src.hand){
         hands++; if (pinching(frame, src.hand)) handsPinching++;
         if ($('#optHands').checked && (src.handedness === 'left' || src.handedness === 'right')){
@@ -347,6 +352,7 @@ async function finish(){
     columns: ['t_ms','px','py','pz','qx','qy','qz','qw'],
     poses: poseBuf,
     slates_ms: slates,
+    controllers: { columns: ['t_ms','px','py','pz','qx','qy','qz','qw'], left: ctrlBuf.left, right: ctrlBuf.right },
     hands: { columns: ['t_ms','wx','wy','wz','qx','qy','qz','qw','kx','ky','kz'], left: handBuf.left, right: handBuf.right },
     events,
     recorder_start_ms: recStart,
