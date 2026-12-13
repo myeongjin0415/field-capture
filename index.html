@@ -259,6 +259,7 @@ async function finish(){
   link(new Blob([JSON.stringify(out)], { type:'application/json' }), `quest_pose_${stamp}.json`);
   log('저장 링크를 눌러 다운로드하세요 (헤드셋의 Download 폴더로 저장됨).');
 }
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(() => log('오프라인 캐시 준비됨: 한 번 연 뒤에는 인터넷 없이도 열림')).catch(e => log('오프라인 캐시 실패:', e.message));
 </script>
 </body>
 </html>
