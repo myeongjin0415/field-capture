@@ -104,6 +104,7 @@
 <div id="log"></div>
 
 <script src="guide.js"></script>
+<script src="target.js"></script>
 <script>
 'use strict';
 const $ = s => document.querySelector(s);
@@ -360,16 +361,17 @@ $('#btnStart').onclick = async () => {
                   startedPerfMs: performance.now(), userAgent: navigator.userAgent };
   log('XR 시작', sessionInfo.startedLocal, ' 기준공간:', refType);
 
-  let guide = null, hud = null;
+  let guide = null, hud = null, target = null;           // target: the moving creeper of the take, if it has a track
   if ($('#guideTake').value){
     hud = new HudLayer(gl); hud.layout(+$('#guideUp').value, $('#guideFrame').checked);
     guide = new Guide(guideTakes, guideTakes.findIndex(k => k.id === $('#guideTake').value), {
-      begin(){ resetTake(); startDate = new Date(); sessionInfo.startedLocal = localStamp(startDate); startRecorder(); },
-      cancel(){ if (recorder && recorder.state !== 'inactive') recorder.stop(); recorder = null; resetTake(); },
+      begin(take){ target = take.trackData ? new Target(gl, take.trackData) : null; resetTake(); startDate = new Date(); sessionInfo.startedLocal = localStamp(startDate); startRecorder(); },
+      cancel(){ target = null; if (recorder && recorder.state !== 'inactive') recorder.stop(); recorder = null; resetTake(); },
       chirp(){ slates.push(performance.now()); chirp(); },
       buzz,
       async end(){
-        const rec = guide.record();
+        const rec = guide.record(), aimed = target; target = null;
+        if (aimed) rec.target = aimed.record();
         const base = [localStamp(startDate), cleanLabel(rec.take), 'try' + rec.attempt].join('_');
         try {
           const files = await collectTake(base, rec);
@@ -377,7 +379,9 @@ $('#btnStart').onclick = async () => {
           try { for (const [n, f] of files) await shelf.put(n, f); } catch(e){ log('헤드셋 보관 실패(내려받기는 됨):', e.message); }
           log('촬영 완료:', base);
           const cut = events.some(e => e.type === 'visibility' && e.state !== 'visible');
-          return { ok:true, corner:tracking(rec), problem:cut ? '촬영 중 화면이 끊김. 다시 찍기' : '' };
+          const hand = tracking(rec), aim = aimed && aimed.verdict();
+          if (aim){ const s = rec.target.score; log(`${aim.text} (전투 평균 ${s.aim_deg}°, 위치 평균 ${s.position_m}m)`); }
+          return { ok:true, corner:hand, note:aim ? aim.text : '', problem:cut ? '촬영 중 화면이 끊김. 다시 찍기' : aim ? aim.problem : '' };
         } catch(e){ log('저장 실패:', e.message); return { ok:false, problem:'저장 실패. 끝내고 확인' }; }
       },
     });
@@ -509,7 +513,11 @@ $('#btnStart').onclick = async () => {
     gl.clear(gl.COLOR_BUFFER_BIT);
     if (guide){
       const state = guide.update(now, pose ? pose.transform.position : null, sources);
-      if (pose) hud.draw(state, pose, layer);
+      if (pose && target && guide.phase === 'run'){
+        target.update((now - guide.t0) / 1000, pose.transform.matrix); target.draw(pose, layer);
+        const go = target.hint(); if (go && state.corner) state.corner = go;
+        hud.draw(state, pose, layer, target.panel(+$('#guideUp').value));
+      } else if (pose) hud.draw(state, pose, layer);
     }
   };
   session.requestAnimationFrame(onFrame);
@@ -582,6 +590,7 @@ function showGuide(){
   const add = (tag, text, parent = box) => { const e = document.createElement(tag); e.textContent = text; parent.appendChild(e); return e; };
   add('p', [k.used && `쓰이는 시간 ${k.used}`, k.place, { hand:'맨손만', controller:'오른손 컨트롤러', any:'맨손 (컨트롤러도 가능)' }[k.input], `${k.length}초`].filter(Boolean).join(' · ')).className = 'muted';
   if (k.setup) add('p', '시작 자세: ' + k.setup);
+  if (k.trackData) add('p', `움직이는 크리퍼 표적이 실제 크기로 나옵니다. 십자선을 크리퍼 몸에 맞추고, 노란 고리가 닫히는 순간 고개를 숙입니다. (${k.trackData.source})`);
   const list = (name, items) => { if (items && items.length){ add('b', name); const ul = add('ul', ''); items.forEach(x => add('li', x, ul)); } };
   list('준비', k.prep); list('주의', k.notes);
   add('b', '행동'); const ol = add('ul', ''); k.cues.forEach(c => add('li', `${c.t}초  ${c.do}`, ol));
@@ -599,8 +608,12 @@ $('#btnPreview').onclick = () => {
 $('#guideUp').value = store.get('qfa_guide_up', '21');
 $('#guideUpVal').textContent = `시선 위 ${$('#guideUp').value}°`;
 $('#guideUp').oninput = () => { store.set('qfa_guide_up', $('#guideUp').value); $('#guideUpVal').textContent = `시선 위 ${$('#guideUp').value}°`; };
-fetch('takes.json', { cache:'no-store' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(d => {
+fetch('takes.json', { cache:'no-store' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(async d => {
   guideTakes = checkTakes(d).takes;
+  await Promise.all(guideTakes.filter(k => k.track).map(async k => {
+    try { k.trackData = await (await fetch(k.track, { cache:'no-store' })).json(); log(`${k.id} 표적: ${k.trackData.source}`); }
+    catch(e){ log(`${k.id} 표적을 불러오지 못함:`, e.message); }
+  }));
   for (const k of guideTakes){ const o = document.createElement('option'); o.value = k.id; o.textContent = `${k.id} · ${k.title}`; $('#guideTake').appendChild(o); }
   const saved = store.get('qfa_guide', guideTakes[0].id);
   $('#guideTake').value = saved === '' || guideTakes.some(k => k.id === saved) ? saved : guideTakes[0].id;

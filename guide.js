@@ -132,7 +132,8 @@ class Guide {
     const nx = this.takes[(this.index + 1) % this.takes.length];
     const lines = ['오른손 집기 1초·트리거: ' + (this.phase === 'review' ? '다시 찍기' : '시작'),
                    `왼손 집기 1초·A: 다음 테이크 (${nx.id})`, '양손 집기 3초·B 1초: 끝내기'];
-    if (this.phase === 'review') return { phase:'review', take:k, corner:this.result.corner || '', now:this.result.problem || `${k.id} ${this.attempts[k.id]}번째 촬영 완료`, lines };
+    if (this.phase === 'review') return { phase:'review', take:k, corner:this.result.corner || '', now:this.result.problem || `${k.id} ${this.attempts[k.id]}번째 촬영 완료`,
+      lines: this.result.note ? [this.result.note, ...lines.slice(0, 2)] : lines };
     return { phase:'ready', take:k, corner:inputs || '', now:k.setup || k.prep[0] || k.cues[0].do, lines };
   }
   /** For pose.json. */
@@ -188,7 +189,8 @@ class HudLayer {
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
     gl.bindVertexArray(null);
   }
-  draw(state, pose, layer){
+  /** panel: a model matrix for the panel when it should not follow the head. */
+  draw(state, pose, layer, panel = null){
     const gl = this.gl;
     const key = JSON.stringify([state.phase, state.take.id, state.now, state.next, state.corner, state.lines, Math.round((state.bar || 0) * 60)]);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.tex);
@@ -199,12 +201,12 @@ class HudLayer {
     }
     gl.useProgram(this.p); gl.bindVertexArray(this.vao);
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gl.uniformMatrix4fv(this.u.head, false, pose.transform.matrix);
     for (const view of pose.views){
       const p = layer.getViewport(view); gl.viewport(p.x, p.y, p.width, p.height);
       gl.uniformMatrix4fv(this.u.proj, false, view.projectionMatrix); gl.uniformMatrix4fv(this.u.view, false, view.transform.inverse.matrix);
+      gl.uniformMatrix4fv(this.u.head, false, panel || pose.transform.matrix);
       gl.uniform1f(this.u.line, 0); gl.drawArrays(gl.TRIANGLES, 0, 6);
-      if (this.n > 6){ gl.uniform1f(this.u.line, 1); gl.drawArrays(gl.TRIANGLES, 6, this.n - 6); }
+      if (this.n > 6){ gl.uniformMatrix4fv(this.u.head, false, pose.transform.matrix); gl.uniform1f(this.u.line, 1); gl.drawArrays(gl.TRIANGLES, 6, this.n - 6); }
     }
     gl.bindVertexArray(null);
   }

@@ -1,6 +1,6 @@
 // Offline cache for Quest Field Capture: network first, cached copy when there is no connection.
-const CACHE = 'field-capture-v2';
-const ASSETS = ['./', './index.html', './hq.html', './guide.js', './takes.json'];
+const CACHE = 'field-capture-v3';
+const ASSETS = ['./', './index.html', './hq.html', './guide.js', './target.js', './track_T7.json', './takes.json'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(self.clients.claim()); });
 self.addEventListener('fetch', e => {
