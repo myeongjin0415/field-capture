@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quest Field Capture</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font: 18px/1.5 system-ui, sans-serif; background:#111; color:#eee; margin:0; padding:24px; max-width:860px; }
+  h1 { font-size:24px; margin:0 0 12px; }
+  fieldset { border:1px solid #333; border-radius:10px; margin:14px 0; padding:12px 16px; }
+  legend { color:#aaa; padding:0 6px; }
+  label { display:block; margin:6px 0; }
+  button { font-size:20px; padding:14px 22px; border-radius:10px; border:0; background:#e33; color:#fff; margin:6px 8px 6px 0; }
+  button.secondary { background:#335; }
+  button:disabled { opacity:.4; }
+  select, input[type=text], input[type=number] { font-size:18px; padding:6px 8px; background:#222; color:#eee; border:1px solid #444; border-radius:6px; }
+  input[type=number] { width:80px; }
+  video { width:320px; border-radius:8px; background:#000; display:block; margin-top:8px; }
+  #log { white-space:pre-wrap; font:14px/1.4 ui-monospace, monospace; background:#000; padding:10px; border-radius:8px; max-height:260px; overflow:auto; }
+  #downloads a { display:block; font-size:20px; color:#6cf; margin:8px 0; }
+  #nextName { font:15px ui-monospace, monospace; color:#9c9; }
+  ol, ul { padding-left:22px; } li { margin:4px 0; }
+  .muted { color:#999; font-size:15px; }
+</style>
+</head>
+<body>
+<h1>Quest Field Capture · 고화질</h1>
+<p class="muted">머리 포즈(6DoF)를 기록하고, 원하면 패스스루 카메라 영상도 직접 녹화합니다. 슬레이트를 찍으면 처프음(그리고 선택하면 흰색 플래시)이 나서, 나중에 영상·포즈·H6 오디오를 맞추는 기준점이 됩니다.</p>
+
+<fieldset>
+  <legend>테이크</legend>
+  <label>번호 <input type="number" id="takeNo" min="1" value="1"> &nbsp; 장소·메모 <input type="text" id="takeLabel" placeholder="예: 골목1" maxlength="24"></label>
+  <div>다음 파일 이름: <span id="nextName"></span></div>
+  <p class="muted">파일 이름 = XR을 시작한 현지 시각 + 테이크 번호 + 메모. 테이크 번호는 저장할 때마다 1씩 올라가고 이 헤드셋에 기억됩니다.</p>
+</fieldset>
+
+<fieldset>
+  <legend>녹화 방식</legend>
+  <label><input type="radio" name="mode" value="native"> A. Quest 기본 녹화 + 이 페이지는 포즈만 기록</label>
+  <label><input type="radio" name="mode" value="camera" checked> B. 이 페이지가 패스스루 카메라를 직접 녹화</label>
+  <div id="cameraBox">
+    <label>해상도 <select id="sizeSelect">
+      <option value="1728x1728">1728×1728 (센서 전체, 16:9로 자를 때 권장)</option>
+      <option value="1280x1280">1280×1280</option>
+      <option value="1280x960">1280×960 (기존 방식)</option>
+    </select></label>
+    <label>코덱 <select id="codecSelect"></select></label>
+    <label>비트레이트 <select id="rateSelect"><option value="40">40 Mbps</option><option value="25">25 Mbps</option><option value="8">8 Mbps (기존 방식)</option></select></label>
+    <button class="secondary" id="btnCam">카메라 준비</button>
+    <button class="secondary" id="btnTest" disabled>화질 시험 (코덱마다 4초)</button>
+    <div id="camInfo"></div>
+    <select id="camSelect"></select>
+    <video id="preview" muted playsinline autoplay></video>
+  </div>
+</fieldset>
+
+<fieldset>
+  <legend>옵션</legend>
+  <label><input type="checkbox" id="optChirp" checked> 슬레이트에 처프음 재생 (H6 싱크에 필요, 켜 두세요)</label>
+  <label><input type="checkbox" id="optQuietClicks"> 클릭 표시 모드: 처프음은 첫 슬레이트에만, 이후 클릭은 소리 없이 진동으로만 표시 (게임 패러디 촬영용)</label>
+  <label><input type="checkbox" id="optHands" checked> 손 관절 기록 (손바닥 위에 CG를 올릴 때 사용). 컨트롤러 위치는 항상 기록됩니다</label>
+  <label><input type="checkbox" id="optFlash"> 슬레이트에 흰색 플래시 (A 방식에서만 필요)</label>
+  <label><input type="checkbox" id="optAutoStop" checked> 10분이 되면 자동으로 종료·저장 (브라우저 메모리 보호)</label>
+</fieldset>
+
+<button id="btnStart" disabled>XR 시작</button>
+
+<fieldset>
+  <legend>XR 안에서 조작</legend>
+  <ul>
+    <li><b>슬레이트</b>: 트리거 짧게, 또는 A/X 버튼, 또는 한 손 핀치 짧게</li>
+    <li><b>종료</b>: B/Y 버튼 1초 누르기 (가장 확실), 또는 트리거 1.5초, 또는 양손 동시에 핀치 1초. 누르는 동안 붉은 막이 차오르고 다 차면 종료됩니다</li>
+  </ul>
+  <p class="muted">종료되면 파일이 자동으로 다운로드되고, 아래에도 링크가 생깁니다. Meta 메뉴로 나가도 같은 방식으로 저장됩니다.</p>
+</fieldset>
+
+<div id="downloads"></div>
+<div id="log"></div>
+
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const logEl = $('#log');
+function log(...a){ const s=a.join(' '); console.log(s); logEl.textContent += s+'\n'; logEl.scrollTop=1e9; }
+
+// ---------- take numbering and file names (local time) ----------
+const store = { get(k, d){ try { const v = localStorage.getItem(k); return v === null ? d : v; } catch { return d; } },
+                set(k, v){ try { localStorage.setItem(k, v); } catch {} } };
+$('#takeNo').value = store.get('qfa_take', '1');
+$('#takeLabel').value = store.get('qfa_label', '');
+const pad = (n, w=2) => String(n).padStart(w, '0');
+function localStamp(d){ return `${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`; }
+function cleanLabel(s){ return (s || '').trim().replace(/[^0-9A-Za-z가-힣_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 24); }
+function baseName(d){
+  const t = 'T' + pad(parseInt($('#takeNo').value || '1', 10));
+  const l = cleanLabel($('#takeLabel').value);
+  return [localStamp(d), t, l].filter(Boolean).join('_');
+}
+function showNext(){ $('#nextName').textContent = baseName(new Date()) + '_pose.json' + (mode === 'camera' ? ' / _cam 영상' : ''); }
+$('#takeNo').oninput = () => { store.set('qfa_take', $('#takeNo').value); showNext(); };
+$('#takeLabel').oninput = () => { store.set('qfa_label', $('#takeLabel').value); showNext(); };
+setInterval(showNext, 1000);
+
+let mode = 'camera';
+let camStream = null;
+document.querySelectorAll('input[name=mode]').forEach(r => r.onchange = () => {
+  mode = document.querySelector('input[name=mode]:checked').value;
+  $('#cameraBox').hidden = mode !== 'camera';
+  $('#optFlash').checked = mode === 'native';
+  updateStart(); showNext();
+});
+
+async function checkXR(){
+  if (!navigator.xr) { log('WebXR 없음: Quest 브라우저에서 HTTPS 주소로 열어야 합니다.'); return false; }
+  const ok = await navigator.xr.isSessionSupported('immersive-ar').catch(()=>false);
+  log(ok ? 'immersive-ar 지원됨' : 'immersive-ar 미지원');
+  return ok;
+}
+let xrOK = false;
+checkXR().then(ok => { xrOK = ok; updateStart(); });
+function updateStart(){ $('#btnStart').disabled = !xrOK || (mode==='camera' && !camStream); }
+showNext();
+
+// ---------- camera (mode B) ----------
+async function openCamera(deviceId){
+  if (camStream) camStream.getTracks().forEach(t=>t.stop());
+  const [w, h] = $('#sizeSelect').value.split('x').map(Number);
+  const video = { width:{ideal:w}, height:{ideal:h}, frameRate:{ideal:30}, resizeMode:{ideal:'none'} };
+  if (deviceId) video.deviceId = { exact: deviceId };
+  camStream = await navigator.mediaDevices.getUserMedia({
+    video,
+    audio: { echoCancellation:false, noiseSuppression:false, autoGainControl:false }
+  });
+  $('#preview').srcObject = camStream;
+  const vt = camStream.getVideoTracks()[0];
+  store.set('qfa_cam', vt.getSettings().deviceId || '');
+  log('카메라:', vt.label, JSON.stringify(vt.getSettings()));
+  const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
+  const sel = $('#camSelect'); const cur = vt.getSettings().deviceId;
+  sel.innerHTML = devs.map(d=>`<option value="${d.deviceId}" ${d.deviceId===cur?'selected':''}>${d.label||d.deviceId.slice(0,8)}</option>`).join('');
+  const st = vt.getSettings(), cap = vt.getCapabilities ? vt.getCapabilities() : {};
+  const max = cap.width && cap.height ? ` · 이 카메라의 최대 ${cap.width.max}×${cap.height.max}` : '';
+  const got = st.width === w && st.height === h;
+  $('#camInfo').textContent = `실제 해상도 ${st.width}×${st.height}, ${Math.round(st.frameRate || 0)} fps${max}` +
+    (got ? '' : ` · 요청한 ${w}×${h}가 아닙니다. 다른 카메라를 고르거나 헤드셋 OS를 업데이트해 보세요 (1728×1728은 v209 이상)`);
+  $('#camInfo').style.color = got ? '#9c9' : '#fb6';
+  log('카메라 지원 범위:', JSON.stringify(cap));
+  $('#btnTest').disabled = false;
+  updateStart();
+}
+
+// ---------- quality: size, codec, bitrate ----------
+const CODECS = [
+  ['video/mp4;codecs=avc1.640032,mp4a.40.2', 'H.264 (mp4, AAC)'],
+  ['video/mp4;codecs=avc1.640032,opus', 'H.264 (mp4, Opus)'],
+  ['video/webm;codecs=h264,opus', 'H.264 (webm)'],
+  ['video/webm;codecs=vp9,opus', 'VP9 (webm, 기존 방식)'],
+  ['video/webm;codecs=vp8,opus', 'VP8 (webm)'],
+].filter(([m]) => MediaRecorder.isTypeSupported(m));
+$('#codecSelect').innerHTML = CODECS.map(([m, n]) => `<option value="${m}">${n}</option>`).join('');
+for (const [id, key] of [['#sizeSelect','qfa_size'], ['#codecSelect','qfa_codec'], ['#rateSelect','qfa_rate']]){
+  const el = $(id), v = store.get(key, '');
+  if ([...el.options].some(o => o.value === v)) el.value = v;
+  el.addEventListener('change', () => store.set(key, el.value));
+}
+$('#sizeSelect').addEventListener('change', () => { if (camStream) $('#btnCam').click(); });
+const recOptions = mime => ({ mimeType: mime, videoBitsPerSecond: $('#rateSelect').value * 1e6, audioBitsPerSecond: 256e3 });
+
+// Record 4 s with one codec, then play it back and count the frames that were really written.
+async function testCodec(mime){
+  const chunks = [], rec = new MediaRecorder(camStream, recOptions(mime));
+  rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+  const stopped = new Promise((res, rej) => { rec.onstop = res; rec.onerror = e => rej(e.error || new Error('recorder error')); });
+  rec.start(1000);
+  await new Promise(r => setTimeout(r, 4000));
+  if (rec.state !== 'inactive') rec.stop();
+  await stopped;
+  const blob = new Blob(chunks, { type: mime });
+  const v = document.createElement('video');
+  v.muted = true; v.playsInline = true; v.src = URL.createObjectURL(blob);
+  try {
+    await new Promise((res, rej) => {
+      v.onended = res; v.onerror = () => rej(new Error('재생 실패'));
+      setTimeout(() => rej(new Error('재생 시간 초과')), 15000);
+      v.play().catch(rej);
+    });
+    const q = v.getVideoPlaybackQuality();
+    return { mime, w: v.videoWidth, h: v.videoHeight, fps: q.totalVideoFrames / v.currentTime, mbps: blob.size * 8 / v.currentTime / 1e6 };
+  } finally { URL.revokeObjectURL(v.src); }
+}
+$('#btnTest').onclick = async () => {
+  $('#btnTest').disabled = $('#btnStart').disabled = true;
+  const results = [];
+  for (const [mime, name] of CODECS){
+    $('#camInfo').textContent = `시험 중: ${name}`;
+    try {
+      const r = await testCodec(mime); results.push(r);
+      log(`${name}: ${r.w}×${r.h}, ${r.fps.toFixed(1)} fps, ${r.mbps.toFixed(1)} Mbps`);
+    } catch(e){ log(`${name}: 실패 (${e.message})`); }
+  }
+  // CODECS is in order of preference: take the first that keeps up, otherwise the fastest.
+  const want = Math.min(30, camStream.getVideoTracks()[0].getSettings().frameRate || 30);
+  const best = results.find(r => r.fps >= want * 0.93) || results.sort((a, b) => b.fps - a.fps)[0];
+  if (best){
+    $('#codecSelect').value = best.mime; store.set('qfa_codec', best.mime);
+    const ok = best.fps >= want * 0.93;
+    $('#camInfo').textContent = `${CODECS.find(c => c[0] === best.mime)[1]} 선택: ${best.w}×${best.h}, ${best.fps.toFixed(1)} fps, ${best.mbps.toFixed(1)} Mbps` +
+      (ok ? '' : ' · 프레임이 부족합니다. 해상도를 1280×1280으로 낮춰 다시 시험하세요');
+    $('#camInfo').style.color = ok ? '#9c9' : '#fb6';
+  } else $('#camInfo').textContent = '모든 코덱이 실패했습니다. 아래 기록을 확인하세요';
+  $('#btnTest').disabled = false; updateStart();
+};
+$('#btnCam').onclick = () => openCamera(store.get('qfa_cam', '') || undefined)
+  .catch(() => openCamera()).catch(e=>log('카메라 실패:', e.name, e.message));
+$('#camSelect').onchange = e => openCamera(e.target.value).catch(e=>log('카메라 실패:', e.message));
+
+// ---------- recording state ----------
+let poseBuf = [];           // flat: t, px,py,pz, qx,qy,qz,qw
+let handBuf = { left: [], right: [] };   // t, wrist px py pz qx qy qz qw, middle-knuckle px py pz
+let ctrlBuf = { left: [], right: [] };   // t, controller grip px py pz qx qy qz qw
+let slates = [];            // performance.now() ms when slate fired
+let events = [];            // visibility changes, reference-space resets, end gesture
+let flashUntil = 0;
+let recorder = null, recChunks = [], recStart = null, recMime = '';
+let audioCtx = null;
+let sessionInfo = {};
+let startDate = null;
+let exitProgress = 0;       // 0..1, drawn as a red veil
+
+function chirp(){
+  if (!audioCtx || !$('#optChirp').checked) return;
+  const t0 = audioCtx.currentTime + 0.01, dur = 0.25;
+  const osc = audioCtx.createOscillator(), g = audioCtx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(800, t0);
+  osc.frequency.linearRampToValueAtTime(4000, t0+dur);
+  g.gain.setValueAtTime(0, t0);
+  g.gain.linearRampToValueAtTime(1, t0+0.01);
+  g.gain.setValueAtTime(1, t0+dur-0.02);
+  g.gain.linearRampToValueAtTime(0, t0+dur);
+  osc.connect(g).connect(audioCtx.destination);
+  osc.start(t0); osc.stop(t0+dur+0.02);
+}
+
+function buzz(){
+  const ss = window.__xrs; if (!ss) return;
+  for (const src of ss.inputSources){
+    const h = src.gamepad && src.gamepad.hapticActuators && src.gamepad.hapticActuators[0];
+    if (h && h.pulse) h.pulse(0.6, 40).catch(() => {});
+  }
+}
+
+let lastSlate = -1e9;
+function slate(src){
+  const t = performance.now();
+  if (t - lastSlate < 400) return;          // the same press seen by two inputs
+  lastSlate = t;
+  slates.push(t);
+  if ($('#optFlash').checked) flashUntil = t + 300;
+  if (!($('#optQuietClicks').checked && slates.length > 1)) chirp();
+  buzz();
+  log(`슬레이트 #${slates.length} (${src}) @ ${t.toFixed(1)} ms`);
+}
+
+$('#btnStart').onclick = async () => {
+  // AudioContext and requestSession must run inside the click gesture.
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  let session;
+  try {
+    session = await navigator.xr.requestSession('immersive-ar', { optionalFeatures:['local-floor', 'hand-tracking'] });
+    window.__xrs = session;
+  } catch(e){ log('XR 세션 실패:', e.message); return; }
+
+  poseBuf = []; handBuf = { left: [], right: [] }; ctrlBuf = { left: [], right: [] }; slates = []; events = []; recChunks = []; recStart = null; flashUntil = 0; exitProgress = 0;
+  startDate = new Date();
+  $('#downloads').innerHTML = '';
+
+  const canvas = document.createElement('canvas');
+  const gl = canvas.getContext('webgl2', { xrCompatible:true, alpha:true, antialias:false });
+  await gl.makeXRCompatible();
+  session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl, { alpha:true }) });
+
+  let refSpace, refType = 'local-floor';
+  try { refSpace = await session.requestReferenceSpace('local-floor'); }
+  catch { refType = 'local'; refSpace = await session.requestReferenceSpace('local'); }
+  sessionInfo = { refSpace: refType, blendMode: session.environmentBlendMode, startedAt: startDate.toISOString(),
+                  startedLocal: localStamp(startDate), take: parseInt($('#takeNo').value || '1', 10),
+                  label: $('#takeLabel').value || '', timeOriginEpochMs: performance.timeOrigin,
+                  startedPerfMs: performance.now(), userAgent: navigator.userAgent };
+  log('XR 시작', sessionInfo.startedLocal, ' 기준공간:', refType);
+
+  if (mode === 'camera' && camStream){
+    recMime = $('#codecSelect').value;
+    recorder = new MediaRecorder(camStream, recOptions(recMime));
+    recorder.ondataavailable = e => { if (e.data.size) recChunks.push(e.data); };
+    recorder.onstart = () => { recStart = performance.now(); log('카메라 녹화 시작 @', recStart.toFixed(1)); };
+    recorder.start(1000);
+    const vt = camStream.getVideoTracks()[0];
+    sessionInfo.camera = { label: vt.label, settings: vt.getSettings(),
+                           capabilities: vt.getCapabilities ? vt.getCapabilities() : null, mime: recMime,
+                           videoBitsPerSecond: recorder.videoBitsPerSecond };
+  }
+
+  let ended = false;
+  function endSession(why){
+    if (ended) return;
+    ended = true;
+    events.push({ type:'end_gesture', how: why, t: performance.now() });
+    log('종료:', why);
+    session.end().catch(()=>{});
+  }
+
+  // Trigger / pinch through select events: short = slate, held 1.5 s = finish.
+  let selectHold = null;
+  session.addEventListener('selectstart', () => { selectHold = performance.now(); });
+  session.addEventListener('selectend', e => {
+    if (selectHold !== null && performance.now() - selectHold < 700)
+      slate(e.inputSource && e.inputSource.hand ? 'pinch' : 'trigger');
+    selectHold = null;
+  });
+  session.addEventListener('visibilitychange', () => {
+    events.push({ type:'visibility', t: performance.now(), state: session.visibilityState });
+    log('visibility:', session.visibilityState);
+  });
+  refSpace.addEventListener('reset', e => {
+    const tr = e.transform;
+    events.push({ type:'reset', t: performance.now(),
+      transform: tr ? { p:[tr.position.x, tr.position.y, tr.position.z],
+                        q:[tr.orientation.x, tr.orientation.y, tr.orientation.z, tr.orientation.w] } : null });
+    log('기준공간 리셋(리센터/트래킹 재설정) 감지');
+  });
+  session.addEventListener('end', finish);
+
+  // Per-frame polling of buttons and hands (more reliable than events alone).
+  const prevAX = new Map();
+  let byHold = null, bothPinch = null;
+  const pinching = (frame, hand) => {
+    try {
+      const a = frame.getJointPose(hand.get('thumb-tip'), refSpace);
+      const b = frame.getJointPose(hand.get('index-finger-tip'), refSpace);
+      if (!a || !b) return false;
+      const p = a.transform.position, q = b.transform.position;
+      return Math.hypot(p.x-q.x, p.y-q.y, p.z-q.z) < 0.025;
+    } catch { return false; }
+  };
+
+  let loggedProj = false;
+  const onFrame = (time, frame) => {
+    session.requestAnimationFrame(onFrame);
+    const now = performance.now();
+    const pose = frame.getViewerPose(refSpace);
+    if (pose){
+      const p = pose.transform.position, q = pose.transform.orientation;
+      poseBuf.push(time, p.x, p.y, p.z, q.x, q.y, q.z, q.w);
+      if (!loggedProj){
+        loggedProj = true;
+        sessionInfo.views = pose.views.map(v => ({ eye: v.eye, projectionMatrix: Array.from(v.projectionMatrix) }));
+      }
+    }
+
+    // buttons: [4] = A/X (slate), [5] = B/Y (hold 1 s to finish)
+    let anyBY = false, hands = 0, handsPinching = 0;
+    for (const src of session.inputSources){
+      const gp = src.gamepad;
+      if (gp && gp.buttons){
+        const ax = gp.buttons[4] && gp.buttons[4].pressed;
+        if (ax && !prevAX.get(src)) slate('A/X');
+        prevAX.set(src, ax);
+        if (gp.buttons[5] && gp.buttons[5].pressed) anyBY = true;
+      }
+      if (!src.hand && src.gripSpace && (src.handedness === 'left' || src.handedness === 'right')){
+        const g = frame.getPose(src.gripSpace, refSpace);
+        if (g){ const a = g.transform.position, o = g.transform.orientation; ctrlBuf[src.handedness].push(time, a.x, a.y, a.z, o.x, o.y, o.z, o.w); }
+      }
+      if (src.hand){
+        hands++; if (pinching(frame, src.hand)) handsPinching++;
+        if ($('#optHands').checked && (src.handedness === 'left' || src.handedness === 'right')){
+          try {
+            const w = frame.getJointPose(src.hand.get('wrist'), refSpace);
+            const m = frame.getJointPose(src.hand.get('middle-finger-phalanx-proximal'), refSpace);
+            if (w && m){
+              const a = w.transform.position, o = w.transform.orientation, b = m.transform.position;
+              handBuf[src.handedness].push(time, a.x, a.y, a.z, o.x, o.y, o.z, o.w, b.x, b.y, b.z);
+            }
+          } catch {}
+        }
+      }
+    }
+    byHold = anyBY ? (byHold ?? now) : null;
+    bothPinch = (hands === 2 && handsPinching === 2) ? (bothPinch ?? now) : null;
+
+    exitProgress = Math.max(
+      byHold !== null ? (now - byHold) / 1000 : 0,
+      bothPinch !== null ? (now - bothPinch) / 1000 : 0,
+      selectHold !== null ? Math.max(0, now - selectHold - 300) / 1200 : 0);
+    if (exitProgress >= 1){
+      endSession(byHold !== null ? 'B/Y hold' : bothPinch !== null ? 'two-hand pinch' : 'trigger hold');
+    }
+    if ($('#optAutoStop').checked && now - sessionInfo.startedPerfMs > 10 * 60 * 1000) endSession('auto 10 min');
+
+    const layer = session.renderState.baseLayer;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
+    if (now < flashUntil) gl.clearColor(1,1,1,1);
+    else if (exitProgress > 0.05) gl.clearColor(0.8, 0, 0, Math.min(0.65, exitProgress * 0.65));
+    else gl.clearColor(0,0,0,0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  };
+  session.requestAnimationFrame(onFrame);
+};
+
+function link(blob, name){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  a.textContent = `⬇ ${name}  (${(blob.size/1e6).toFixed(1)} MB)`;
+  $('#downloads').appendChild(a);
+  try { a.click(); } catch {}
+}
+
+async function finish(){
+  log('XR 종료. 포즈 샘플 수:', poseBuf.length/8);
+  const base = baseName(startDate || new Date());
+  if (recorder && recorder.state !== 'inactive'){
+    await new Promise(res => { recorder.onstop = res; recorder.stop(); });
+    const ext = recMime.includes('mp4') ? 'mp4' : 'webm';
+    link(new Blob(recChunks, { type: recMime || 'video/webm' }), `${base}_cam.${ext}`);
+  }
+  const out = {
+    format: 'quest-field-capture/4',
+    mode,
+    info: sessionInfo,
+    columns: ['t_ms','px','py','pz','qx','qy','qz','qw'],
+    poses: poseBuf,
+    slates_ms: slates,
+    controllers: { columns: ['t_ms','px','py','pz','qx','qy','qz','qw'], left: ctrlBuf.left, right: ctrlBuf.right },
+    hands: { columns: ['t_ms','wx','wy','wz','qx','qy','qz','qw','kx','ky','kz'], left: handBuf.left, right: handBuf.right },
+    events,
+    recorder_start_ms: recStart,
+    note: 't_ms is performance.now(); orientation maps view space to the reference space (WebXR: -Z forward, +Y up).'
+  };
+  link(new Blob([JSON.stringify(out)], { type:'application/json' }), `${base}_pose.json`);
+  const next = parseInt($('#takeNo').value || '1', 10) + 1;
+  $('#takeNo').value = next; store.set('qfa_take', String(next)); showNext();
+  recorder = null;
+  log(`저장: ${base}_* (자동 다운로드가 안 되면 위 링크를 누르세요). 다음 테이크 번호 ${next}`);
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(() => log('오프라인 캐시 준비됨: 한 번 연 뒤에는 인터넷 없이도 열림')).catch(e => log('오프라인 캐시 실패:', e.message));
+</script>
+</body>
+</html>
