@@ -2,7 +2,7 @@
 
   python tools/build_takes.py <sequence takes.json> [-o takes.json]
 
-Keeps the page's own test take (first in the current takes.json) and attaches track_<id>.json where one exists.
+Keeps the page's own takes from the current takes.json (the test take first, the room scan T0c before T9) and attaches track_<id>.json where one exists.
 Also joins T1+T2 and T4+T5 into long takes; the separate ones stay at the end of the list as spares.
 """
 import argparse, copy, json, os
@@ -32,7 +32,9 @@ def join(a, b, title, prep, edit, add=()):
 ap = argparse.ArgumentParser(); ap.add_argument('src'); ap.add_argument('-o', default=os.path.join(os.path.dirname(__file__), '..', 'takes.json'))
 a = ap.parse_args()
 new = json.load(open(a.src, encoding='utf-8')); old = json.load(open(a.o, encoding='utf-8'))
-new['takes'] = [k for k in old['takes'] if k['id'] == '시험'] + [k for k in new['takes'] if k['id'] != '시험']
+own = {k['id']: k for k in old['takes'] if k['id'] in ('시험', 'T0c')}
+new['takes'] = [own['시험']] + [k for k in new['takes'] if k['id'] not in own]
+new['takes'].insert([k['id'] for k in new['takes']].index('T9'), own['T0c'])
 by = {k['id']: k for k in new['takes']}
 for a_, b_, args in [
     ('T1', 'T2', ('에러 화면부터 헤드폰까지', by['T1']['prep'],
