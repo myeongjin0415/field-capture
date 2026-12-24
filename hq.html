@@ -43,6 +43,8 @@
 
 <fieldset id="shelfBox" hidden>
   <legend>헤드셋에 보관된 촬영본</legend>
+  <p><button id="btnSend">PC로 보내기</button> <label style="display:inline-block">PC 주소 <input type="text" id="pcAddr" placeholder="예: 192.168.0.10" inputmode="url" autocomplete="off" style="width:190px"></label></p>
+  <p id="sendInfo" class="muted">집 와이파이에서 누릅니다. 촬영본은 인터넷을 거치지 않고 PC로 바로 갑니다. 헤드셋의 보관본과 Download 폴더의 원본은 그대로 남습니다.</p>
   <div id="shelfList"></div>
   <button class="secondary" id="btnShelfClear">보관본 모두 지우기</button>
 </fieldset>
@@ -626,12 +628,53 @@ async function showShelf(){
     const names = await shelf.names();
     $('#shelfBox').hidden = !names.length; $('#shelfList').textContent = '';
     for (const n of names){
-      const b = document.createElement('button'); b.className = 'secondary'; b.textContent = '⬇ ' + n;
+      const b = document.createElement('button'); b.className = 'secondary'; b.textContent = (sentNames().includes(n) ? '✓ PC에 있음 · ' : '⬇ ') + n;
       b.onclick = async () => link(await shelf.get(n), n);
       $('#shelfList').appendChild(b);
     }
   } catch(e){ log('보관함을 열 수 없음:', e.message); }
 }
+
+// Sending to the PC (tools/receive.py). An https page may not talk to a plain http address on the local network, but it may
+// open one in a new tab and hand it the files; that tab then uploads them to the server it came from.
+function sentNames(){ try { return JSON.parse(store.get('qfa_sent', '[]')); } catch { return []; } }
+function pcOrigin(text){
+  const m = text.trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '').match(/^([a-z0-9.-]+)(?::(\d+))?$/i);
+  return m ? `http://${m[1].toLowerCase()}:${m[2] || 8790}` : null;
+}
+$('#pcAddr').value = store.get('qfa_pc', '');
+$('#pcAddr').onchange = () => store.set('qfa_pc', $('#pcAddr').value.trim());
+let sendTab = null;
+$('#btnSend').onclick = () => {
+  const info = t => { $('#sendInfo').textContent = t; }, origin = pcOrigin($('#pcAddr').value);
+  if (!origin){ info('PC 주소를 먼저 적어 주세요. 한 번 적으면 기억합니다.'); $('#pcAddr').focus(); return; }
+  store.set('qfa_pc', $('#pcAddr').value.trim());
+  if (sendTab) sendTab.stop();
+  const tab = window.open(origin + '/', '_blank');           // before any await, or it counts as a pop-up
+  if (!tab){ info('새 탭이 막혔습니다. 이 페이지의 팝업을 허용하고 다시 누르세요.'); return; }
+  info('PC에 연결하는 중');
+  let saved = 0, count = 0;
+  const late = setTimeout(() => info('PC가 답하지 않습니다. PC가 켜져 있고 헤드셋이 같은 와이파이에 있는지, 주소가 맞는지 확인해 주세요. 촬영본은 헤드셋에 그대로 있습니다.'), 10000);
+  const hear = async e => {
+    if (e.source !== tab || e.origin !== origin || !e.data) return;
+    if (e.data.take === 'ready'){
+      clearTimeout(late);
+      try {
+        const files = [], sent = sentNames();
+        for (const name of await shelf.names()) if (!sent.includes(name)) files.push({ name, blob: await shelf.get(name) });
+        count = files.length;
+        if (!count){ info('보관된 촬영본을 이미 모두 보냈습니다.'); return; }
+        info(`${count}개를 보내는 중. 진행 상황은 새 탭에 나옵니다.`);
+        tab.postMessage({ take:'files', files }, origin);
+      } catch(err){ info('보관함을 읽지 못함: ' + err.message); }
+    } else if (e.data.take === 'saved'){
+      store.set('qfa_sent', JSON.stringify([...new Set([...sentNames(), e.data.name])].slice(-500)));
+      info(++saved === count ? `${saved}개를 모두 PC로 보냈습니다.` : `${count}개 중 ${saved}개를 보냈습니다.`); showShelf();
+    }
+  };
+  addEventListener('message', hear);
+  sendTab = { stop(){ clearTimeout(late); removeEventListener('message', hear); } };
+};
 $('#btnShelfClear').onclick = async () => {
   if ($('#btnShelfClear').dataset.sure !== '1'){ $('#btnShelfClear').dataset.sure = '1'; $('#btnShelfClear').textContent = '정말 지우려면 한 번 더 누르세요'; return; }
   await shelf.clear(); $('#btnShelfClear').dataset.sure = ''; $('#btnShelfClear').textContent = '보관본 모두 지우기'; showShelf();
