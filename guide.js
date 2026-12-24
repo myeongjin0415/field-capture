@@ -194,7 +194,8 @@ class HudLayer {
       const F = (x, y) => C.at((x - C.cx) / C.f * d, (C.cy - y) / C.f * d, -d);               // pixel -> head frame
       const H = C.size * 9 / 16, l = 0, r = C.size, t = (C.size - H) / 2, b = t + H, px = W * C.f / d, o = far * C.size;
       const part = (color, ...boxes) => { const from = v.length / 5; for (const [x0, y0, x1, y1] of boxes) quad(F(x0, y1), F(x1, y1), F(x1, y0), F(x0, y0)); this.parts.push([color, from, v.length / 5 - from]); };
-      if (dim > 0) part([0, 0, 0, dim], [-o, -o, o, t], [-o, b, o, o], [-o, t, l, b], [r, t, o, b]);
+      // the eight fields around the picture; they share corners, so no gaps show between them
+      if (dim > 0) part([0, 0, 0, dim], ...[[-o, t], [t, b], [b, o]].flatMap(([y0, y1], i) => [[-o, l], [l, r], [r, o]].filter((_, k) => i !== 1 || k !== 1).map(([x0, x1]) => [x0, y0, x1, y1])));
       part([1, 0.82, 0.25, 1], [l - px, t - px, r + px, t + px], [l - px, b - px, r + px, b + px]);
       part([0.35, 0.29, 0.09, 0.35], [l - px, t, l + px, b], [r - px, t, r + px, b]);
     }

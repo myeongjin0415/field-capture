@@ -38,6 +38,7 @@
     <label>안내 높이 <input type="range" id="guideUp" min="14" max="30" step="1" value="21"> <span id="guideUpVal"></span></label>
     <label><input type="checkbox" id="guideFrame" checked> 16:9로 잘리는 위아래 경계를 노란 선으로 표시</label>
     <label>잘리는 부분 어둡게 <input type="range" id="guideDim" min="0" max="80" step="5" value="50"> <span id="guideDimVal"></span></label>
+    <button id="btnLook" disabled>헤드셋에서 경계선 테스트 (녹화 안 함)</button>
     <p class="muted">안내는 헤드셋 화면에만 그려지고, 카메라 녹화본에는 들어가지 않습니다. 시작 신호 뒤 5초를 세고, 시작 2초 전에 싱크용 처프음이 납니다.</p>
   </div>
 </fieldset>
@@ -149,7 +150,7 @@ async function checkXR(){
 }
 let xrOK = false;
 checkXR().then(ok => { xrOK = ok; updateStart(); });
-function updateStart(){ $('#btnStart').disabled = !xrOK || (mode==='camera' && !camStream); }
+function updateStart(){ $('#btnLook').disabled = !xrOK; $('#btnStart').disabled = !xrOK || (mode==='camera' && !camStream); }
 showNext();
 
 // ---------- camera (mode B) ----------
@@ -524,6 +525,35 @@ $('#btnStart').onclick = async () => {
     }
   };
   session.requestAnimationFrame(onFrame);
+};
+
+// Look at the crop lines in the headset: no camera, no recording, nothing saved. Right hand = darkness, left hand = leave.
+$('#btnLook').onclick = async () => {
+  let session;
+  try { session = await navigator.xr.requestSession('immersive-ar', { optionalFeatures:['hand-tracking'] }); }
+  catch(e){ log('경계선 테스트를 열지 못함:', e.message); return; }
+  const gl = document.createElement('canvas').getContext('webgl2', { xrCompatible:true, alpha:true, antialias:false });
+  await gl.makeXRCompatible();
+  const layer = new XRWebGLLayer(session, gl, { alpha:true });
+  if ('fixedFoveation' in layer) layer.fixedFoveation = 0;
+  session.updateRenderState({ baseLayer:layer });
+  const space = await session.requestReferenceSpace('local');
+  const hud = new HudLayer(gl), dim = $('#guideDim'), up = +$('#guideUp').value;
+  const apply = () => hud.layout(up, dim.value / 100);
+  apply(); log('경계선 테스트 시작 (녹화 안 함)');
+  session.addEventListener('select', e => {
+    if (e.inputSource.handedness === 'left'){ session.end().catch(() => {}); return; }
+    const steps = [0, 25, 50, 75]; dim.value = steps.find(x => x > +dim.value) ?? 0; dim.oninput(); apply();
+  });
+  session.addEventListener('end', () => log(`경계선 테스트 끝. 저장한 파일 없음, 어둡기 ${dim.value}%`));
+  const frame = (time, f) => {
+    session.requestAnimationFrame(frame);
+    const pose = f.getViewerPose(space);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    if (pose) hud.draw({ phase:'ready', take:{ id:'테스트', title:'녹화 안 함' }, corner:`어둡기 ${dim.value}%`, now:'노란 선 사이가 영상에 남는 부분',
+      lines:['손과 물건을 선 안팎으로 움직여 보세요', '오른손 집기·트리거: 어둡기 바꾸기', '왼손 집기·트리거: 끝내기'] }, pose, layer);
+  };
+  session.requestAnimationFrame(frame);
 };
 
 function link(blob, name){
