@@ -91,11 +91,14 @@ class Guide {
     this.attempts = {}; this.phase = 'ready'; this.shown = []; this.since = performance.now(); this.saved = [];
   }
   get take(){ return this.takes[this.index]; }
+  /** Counting down or running, and not yet complete: the part that can be dropped. */
+  filming(now){ return this.phase === 'count' || (this.phase === 'run' && now < this.t0 + this.take.length * 1000); }
+  abort(now){ this.attempts[this.take.id]--; this.phase = 'ready'; this.since = now; this.hooks.cancel(); }
   get busy(){ return this.phase !== 'ready' && this.phase !== 'review'; }
   /** 'go' = start, retake, or cancel the countdown; 'next' = the next take. Ignored while a take runs. */
   press(what, now){
     if (now - this.since < 800) return;
-    if (this.phase === 'count'){ this.attempts[this.take.id]--; this.phase = 'ready'; this.since = now; this.hooks.cancel(); return; }
+    if (this.phase === 'count'){ this.abort(now); return; }
     if (this.busy) return;
     if (what === 'next'){ this.index = (this.index + 1) % this.takes.length; this.phase = 'ready'; this.since = now; return; }
     this.attempts[this.take.id] = (this.attempts[this.take.id] || 0) + 1;
@@ -108,7 +111,7 @@ class Guide {
     const k = this.take, t = (now - this.t0) / 1000;
     if (this.phase === 'count'){
       if (!this.chirped && t >= -GUIDE_CHIRP){ this.chirped = true; this.hooks.chirp(); }
-      if (t < 0) return { phase:'count', take:k, corner:'녹화 중', now:String(sec(-t)), lines:['첫 행동: ' + k.cues[0].do, '같은 동작을 한 번 더: 취소'] };
+      if (t < 0) return { phase:'count', take:k, corner:'녹화 중', now:String(sec(-t)), lines:['첫 행동: ' + k.cues[0].do, '같은 동작을 한 번 더: 취소', '찍는 중 취소: 양손을 눈앞에 들고 함께 집기 2초'] };
       this.phase = 'run';
     }
     if (this.phase === 'run'){
@@ -130,8 +133,9 @@ class Guide {
     }
     if (this.phase === 'saving') return { phase:'saving', take:k, now:'저장 중', lines:[] };
     const nx = this.takes[(this.index + 1) % this.takes.length];
-    const lines = ['오른손 집기 1초·트리거: ' + (this.phase === 'review' ? '다시 찍기' : '시작'),
-                   `왼손 집기 1초·A: 다음 테이크 (${nx.id})`, '양손 동시에 집기 3초·B 1초: 끝내기'];
+    const lines = ['오른손만 집기 1초·트리거: ' + (this.phase === 'review' ? '다시 찍기' : '시작'), `왼손만 집기 1초·A: 다음 테이크 (${nx.id})`];
+    const finish = '양손을 눈앞에 들고 함께 집기 2초·B 1초: 끝내기';
+    if (this.phase === 'review') lines.unshift(finish); else lines.push(finish);
     if (this.phase === 'review') return { phase:'review', take:k, corner:this.result.corner || '', now:this.result.problem || `${k.id} ${this.attempts[k.id]}번째 촬영 완료`,
       lines: this.result.note ? [this.result.note, ...lines.slice(0, 2)] : lines };
     return { phase:'ready', take:k, corner:inputs || '', now:k.setup || k.prep[0] || k.cues[0].do, lines };

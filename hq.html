@@ -99,7 +99,8 @@
   <ul>
     <li><b>시작, 다시 찍기</b>: 오른손 집기 1초 뒤 떼기, 또는 트리거 짧게. 5초를 세는 동안 한 번 더 하면 취소</li>
     <li><b>다음 테이크</b>: 왼손 집기 1초 뒤 떼기, 또는 A/X</li>
-    <li><b>끝내기, 저장</b>: B/Y 1초, 또는 양손을 동시에 집어 3초. 양손 집기는 찍지 않을 때만 되므로, 찍는 중에 주먹을 쥐거나 물건을 들어도 종료되지 않습니다</li>
+    <li><b>끝내기, 저장</b>: B/Y 1초, 또는 양손을 눈앞에 들고 함께 집어 2초</li>
+    <li><b>찍는 중에 취소</b>: 끝내기와 같은 동작. 그 촬영본은 버리고 처음 화면으로 돌아갑니다. 주먹을 쥐거나 물건을 들거나 손을 내리고 있으면 취소되지 않습니다</li>
   </ul>
   <p class="muted">종료되면 파일이 자동으로 다운로드되고, 아래에도 링크가 생깁니다. Meta 메뉴로 나가도 같은 방식으로 저장됩니다.</p>
 </fieldset>
@@ -405,7 +406,7 @@ $('#btnStart').onclick = async () => {
   // Trigger / pinch through select events: short = slate, held 1.5 s = finish.
   let selectHold = null;
   // With the guide on, a bare hand must pinch for about a second: picking up props also looks like a short pinch.
-  const holds = new Map();
+  const holds = new Map(), spent = new Set();      // spent: this pinch was part of the two-hand gesture
   let rightPinch = -1;      // when the bare right hand last pinched: a left hand that curls along with it is not a command
   const isRight = src => !!(src && src.hand && src.handedness === 'right');
   session.addEventListener('selectstart', e => {
@@ -416,9 +417,10 @@ $('#btnStart').onclick = async () => {
     const src = e.inputSource, bare = !!(src && src.hand), started = holds.get(src) ?? performance.now(), held = performance.now() - started;
     holds.delete(src);
     if (isRight(src)) rightPinch = performance.now();
+    if (spent.delete(src)){ selectHold = null; return; }
     if (guide && guide.phase !== 'run'){
       const along = bare && src.handedness === 'left' && (guide.phase === 'count' || rightPinch >= started || [...holds.keys()].some(isRight));
-      if (along) {}
+      if (along || started < guide.since) {}      // a prop held since the end of the take is not a command either
       else if (bare ? held >= 700 && held < 3000 : held < 700) guide.press(bare && src.handedness === 'left' ? 'next' : 'go', performance.now());
     } else if (held < 700) slate(bare ? 'pinch' : 'trigger');
     selectHold = null;
@@ -438,7 +440,15 @@ $('#btnStart').onclick = async () => {
 
   // Per-frame polling of buttons and hands (more reliable than events alone).
   const prevAX = new Map();
-  let byHold = null, bothPinch = null;
+  let byHold = null, bothPinch = null, bothUp = -1e9, stopped = false;      // stopped: the gesture already did its job, wait until it is let go
+  /** Is this hand held up in front of the face, and are its fingertips close together? */
+  const handUp = (frame, hand, head) => {
+    try {
+      const a = frame.getJointPose(hand.get('index-finger-tip'), refSpace).transform.position, b = frame.getJointPose(hand.get('thumb-tip'), refSpace).transform.position;
+      const h = head.position, m = head.matrix, x = a.x - h.x, y = a.y - h.y, z = a.z - h.z, ahead = -(x*m[8] + y*m[9] + z*m[10]) / Math.hypot(x, y, z);
+      return { raised: y > -0.35 && ahead > 0.64, close: Math.hypot(a.x-b.x, a.y-b.y, a.z-b.z) < 0.04 };      // 0.64: within 50 degrees
+    } catch { return { raised:false, close:false }; }
+  };
   const pinching = (frame, hand) => {
     try {
       const a = frame.getJointPose(hand.get('thumb-tip'), refSpace);
@@ -465,6 +475,7 @@ $('#btnStart').onclick = async () => {
 
     // buttons: [4] = A/X (slate), [5] = B/Y (hold 1 s to finish)
     let anyBY = false, hands = 0, handsPinching = 0;
+    const up = { left:{}, right:{} };
     // trackedSources: a controller that was put down, or a hand while its controller is in use (if the browser supports it)
     const active = [...session.inputSources], tracked = [...(session.trackedSources || [])];
     const kind = s => ({ left:'왼손', right:'오른손' }[s.handedness] || '기타') + (s.hand ? ' 맨손' : ' 컨트롤러');
@@ -490,7 +501,7 @@ $('#btnStart').onclick = async () => {
         if (g){ const a = g.transform.position, o = g.transform.orientation; ctrlBuf[src.handedness].push(time, a.x, a.y, a.z, o.x, o.y, o.z, o.w); }
       }
       if (src.hand){
-        if (active.includes(src)){ hands++; if (pinching(frame, src.hand)) handsPinching++; }
+        if (active.includes(src)){ hands++; if (pinching(frame, src.hand)) handsPinching++; if (guide && pose) up[src.handedness] = handUp(frame, src.hand, pose.transform); }
         if ($('#optHands').checked && (src.handedness === 'left' || src.handedness === 'right')){
           try {
             const w = frame.getJointPose(src.hand.get('wrist'), refSpace);
@@ -505,21 +516,30 @@ $('#btnStart').onclick = async () => {
         }
       }
     }
-    byHold = anyBY ? (byHold ?? now) : null;
-    // With the guide on, resting or fist-shaped hands have their fingertips together too, so finishing needs a real pinch (select)
-    // of both hands, started together, and never works while a take is counting down or running.
+    // With the guide on, both hands must really pinch (select) and be held up in front of the face: fists, props and resting
+    // hands never look like that. While filming the gesture drops the take, otherwise it ends the session. B/Y does the same.
+    const filming = guide && guide.filming(now), stoppable = !guide || filming || !guide.busy;
     let both = hands === 2 && handsPinching === 2;
-    if (both && guide){
-      const starts = [...holds].filter(([s]) => s.hand).map(([, t]) => t);
-      both = !guide.busy && starts.length === 2 && Math.abs(starts[0] - starts[1]) < 600;
+    if (guide){
+      const pair = [...holds.keys()].filter(s => s.hand);
+      if (up.left.raised && up.right.raised) bothUp = now;
+      both = pair.length === 2 && now - bothUp < 250;      // hands close together drop out of tracking for a moment
+      if (both && now - (bothPinch ?? now) > 300) pair.forEach(s => spent.add(s));      // letting go is then not a start or next
+      if (up.left.raised && up.left.close) pair.filter(isRight).forEach(s => spent.add(s));   // nearly pinched: still meant as both
     }
+    if (!both && !anyBY) stopped = false;
+    if (!stoppable || stopped) both = anyBY = false;
+    byHold = anyBY ? (byHold ?? now) : null;
     bothPinch = both ? (bothPinch ?? now) : null;
 
     exitProgress = Math.max(
       byHold !== null ? (now - byHold) / 1000 : 0,
-      bothPinch !== null ? (now - bothPinch) / (guide ? 3000 : 1000) : 0,
+      bothPinch !== null ? (now - bothPinch) / (guide ? 2000 : 1000) : 0,
       selectHold !== null && !guide ? Math.max(0, now - selectHold - 300) / 1200 : 0);
-    if (exitProgress >= 1){
+    if (exitProgress >= 1 && filming){
+      stopped = true; byHold = bothPinch = null; exitProgress = 0;
+      log('촬영 취소:', guide.take.id); guide.abort(now);
+    } else if (exitProgress >= 1){
       endSession(byHold !== null ? 'B/Y hold' : bothPinch !== null ? 'two-hand pinch' : 'trigger hold');
     }
     if ($('#optAutoStop').checked && !guide && now - sessionInfo.startedPerfMs > 10 * 60 * 1000) endSession('auto 10 min');
@@ -532,7 +552,7 @@ $('#btnStart').onclick = async () => {
     gl.clear(gl.COLOR_BUFFER_BIT);
     if (guide){
       const state = guide.update(now, pose ? pose.transform.position : null, sources);
-      if (exitProgress > 0.17) state.corner = '끝내는 중. 손을 떼면 취소';
+      if (exitProgress > 0.17) state.now = filming ? '촬영 취소 중. 손을 떼면 계속' : '끝내는 중. 손을 떼면 계속';
       if (pose && target && guide.phase === 'run'){
         target.update((now - guide.t0) / 1000, pose.transform.matrix); target.draw(pose, layer);
         const go = target.hint(); if (go && state.corner) state.corner = go;
