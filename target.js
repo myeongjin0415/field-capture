@@ -71,8 +71,8 @@ class Target {
       }
       if (t <= to || !this.sum[5]) return this.now = null;
       const [x, y, z, fx, fz, n] = this.sum, L = Math.hypot(fx, fz) || 1, eye = y / n;
-      // the floor of the play area, unless it is clearly wrong for a standing person
-      this.anchor = { x:x / n, z:z / n, fx:fx / L, fz:fz / L, eye, floor: eye > 1.2 && eye < 2 ? 0 : eye - 1.6 };
+      // the headset's own floor was 0.34 m too low in the room scan (T0c), so measure down from the standing eye height instead
+      this.anchor = { x:x / n, z:z / n, fx:fx / L, fz:fz / L, eye, floor: eye - 1.56 };
     }
     const first = k.creeper[0][0], alive = t >= first && t < k.hide, item = k.item && t >= k.item.from && t < k.item.to;
     if (!alive && !item) return this.now = null;
