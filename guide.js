@@ -144,6 +144,18 @@ class Guide {
 }
 
 // ---------- drawing in the headset ----------
+/** The passthrough camera, measured from a real take (tools/calibrate.py): pixels of the 1728x1728 image, and where the
+ *  camera sits and looks relative to the head (m, deg; WebXR axes). Lens distortion is negligible. */
+const CAMERA = {
+  size:1728, f:1170.2, cx:877.4, cy:863.0, pitch:-11.46, yaw:-0.75, roll:-0.07, pos:[-0.014, -0.015, -0.063],
+  /** Point in the camera frame -> head frame. */
+  at(x, y, z){
+    const r = Math.PI / 180, [cp, sp, cy, sy, cr, sr] = [this.pitch, this.yaw, this.roll].flatMap(a => [Math.cos(a * r), Math.sin(a * r)]);
+    [y, z] = [y * cp - z * sp, y * sp + z * cp]; [x, z] = [x * cy + z * sy, -x * sy + z * cy]; [x, y] = [x * cr - y * sr, x * sr + y * cr];
+    return [x + this.pos[0], y + this.pos[1], z + this.pos[2]];
+  },
+};
+
 class HudLayer {
   constructor(gl){
     this.gl = gl;
@@ -156,34 +168,37 @@ class HudLayer {
       in vec3 a; in vec2 uv; uniform mat4 proj, view, head; out vec2 v;
       void main(){ v = uv; gl_Position = proj * view * head * vec4(a, 1.0); }`));
     gl.attachShader(p, sh(gl.FRAGMENT_SHADER, `#version 300 es
-      precision mediump float; in vec2 v; uniform sampler2D tex; uniform float line; out vec4 o;
-      void main(){ o = line > 0.5 ? vec4(0.5, 0.5, 0.5, 0.5) : texture(tex, v); }`));
+      precision mediump float; in vec2 v; uniform sampler2D tex; uniform vec4 color; out vec4 o;
+      void main(){ o = color.a > 0.0 ? color : texture(tex, v); }`));
     gl.bindAttribLocation(p, 0, 'a'); gl.bindAttribLocation(p, 1, 'uv'); gl.linkProgram(p);
-    this.u = Object.fromEntries(['proj','view','head','line'].map(n => [n, gl.getUniformLocation(p, n)]));
+    this.u = Object.fromEntries(['proj','view','head','color'].map(n => [n, gl.getUniformLocation(p, n)]));
     this.tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.tex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, HUD_W, HUD_H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     this.vao = gl.createVertexArray(); this.vbo = gl.createBuffer();
   }
-  /** elevation: centre of the panel above the line of sight (deg); frame: draw the corners of the 16:9 picture. */
-  layout(elevation, frame){
+  /** elevation: centre of the panel above the line of sight (deg);
+   *  dim: darkness 0..1 of what the 16:9 crop cuts off, null = don't show the crop at all. */
+  layout(elevation, dim){
     const D = 1.3, v = [], rad = Math.PI / 180;
     // panel: 40 deg wide, facing the eyes
     const hw = D * Math.tan(20 * rad), hh = hw * HUD_H / HUD_W, e = elevation * rad;
     const P = (x, y) => [x, y * Math.cos(e) + D * Math.sin(e), y * Math.sin(e) - D * Math.cos(e)];
     const quad = (a, b, c, d) => { for (const [p, uv] of [[a,[0,1]],[b,[1,1]],[c,[1,0]],[a,[0,1]],[c,[1,0]],[d,[0,0]]]) v.push(...p, ...uv); };
     quad(P(-hw, -hh), P(hw, -hh), P(hw, hh), P(-hw, hh));
-    // corners of the picture: camera 73 deg wide, looking 10.5 deg down
-    if (frame){
-      const X = D * Math.tan(36.5 * rad), Y = X * 9 / 16, L = 0.09, W = 0.004, q = -10.5 * rad;
-      const F = (x, y) => [x, y * Math.cos(q) + D * Math.sin(q), y * Math.sin(q) - D * Math.cos(q)];
-      for (const sx of [-1, 1]) for (const sy of [-1, 1]){
-        const box = (x0, y0, x1, y1) => quad(F(x0, y0), F(x1, y0), F(x1, y1), F(x0, y1));
-        box(sx * X, sy * Y - W, sx * (X - L), sy * Y + W); box(sx * X - W, sy * Y, sx * X + W, sy * (Y - L));
-      }
+    // the picture: what a centred 16:9 crop leaves of the camera image, on a plane in front of the camera
+    this.parts = [];
+    if (dim !== null){
+      const C = CAMERA, d = 0.8, W = 0.0022, far = 4;
+      const F = (x, y) => C.at((x - C.cx) / C.f * d, (C.cy - y) / C.f * d, -d);               // pixel -> head frame
+      const H = C.size * 9 / 16, l = 0, r = C.size, t = (C.size - H) / 2, b = t + H, px = W * C.f / d, o = far * C.size;
+      const part = (color, ...boxes) => { const from = v.length / 5; for (const [x0, y0, x1, y1] of boxes) quad(F(x0, y1), F(x1, y1), F(x1, y0), F(x0, y0)); this.parts.push([color, from, v.length / 5 - from]); };
+      if (dim > 0) part([0, 0, 0, dim], [-o, -o, o, t], [-o, b, o, o], [-o, t, l, b], [r, t, o, b]);
+      part([1, 0.82, 0.25, 1], [l - px, t - px, r + px, t + px], [l - px, b - px, r + px, b + px]);
+      part([0.35, 0.29, 0.09, 0.35], [l - px, t, l + px, b], [r - px, t, r + px, b]);
     }
-    const gl = this.gl; this.n = v.length / 5;
+    const gl = this.gl;
     gl.bindVertexArray(this.vao); gl.bindBuffer(gl.ARRAY_BUFFER, this.vbo); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 20, 0);
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 20, 12);
@@ -204,9 +219,10 @@ class HudLayer {
     for (const view of pose.views){
       const p = layer.getViewport(view); gl.viewport(p.x, p.y, p.width, p.height);
       gl.uniformMatrix4fv(this.u.proj, false, view.projectionMatrix); gl.uniformMatrix4fv(this.u.view, false, view.transform.inverse.matrix);
+      gl.uniformMatrix4fv(this.u.head, false, pose.transform.matrix);
+      for (const [color, from, count] of this.parts){ gl.uniform4fv(this.u.color, color); gl.drawArrays(gl.TRIANGLES, from, count); }
       gl.uniformMatrix4fv(this.u.head, false, panel || pose.transform.matrix);
-      gl.uniform1f(this.u.line, 0); gl.drawArrays(gl.TRIANGLES, 0, 6);
-      if (this.n > 6){ gl.uniformMatrix4fv(this.u.head, false, pose.transform.matrix); gl.uniform1f(this.u.line, 1); gl.drawArrays(gl.TRIANGLES, 6, this.n - 6); }
+      gl.uniform4f(this.u.color, 0, 0, 0, 0); gl.drawArrays(gl.TRIANGLES, 0, 6);
     }
     gl.bindVertexArray(null);
   }

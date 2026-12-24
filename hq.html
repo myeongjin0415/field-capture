@@ -36,7 +36,8 @@
     <button class="secondary" id="btnPreview">안내 미리 보기</button>
     <div id="guideList"></div>
     <label>안내 높이 <input type="range" id="guideUp" min="14" max="30" step="1" value="21"> <span id="guideUpVal"></span></label>
-    <label><input type="checkbox" id="guideFrame" checked> 16:9로 남는 화면의 네 모서리를 눈앞에 표시 (어림값)</label>
+    <label><input type="checkbox" id="guideFrame" checked> 16:9로 잘리는 위아래 경계를 노란 선으로 표시</label>
+    <label>잘리는 부분 어둡게 <input type="range" id="guideDim" min="0" max="80" step="5" value="50"> <span id="guideDimVal"></span></label>
     <p class="muted">안내는 헤드셋 화면에만 그려지고, 카메라 녹화본에는 들어가지 않습니다. 시작 신호 뒤 5초를 세고, 시작 2초 전에 싱크용 처프음이 납니다.</p>
   </div>
 </fieldset>
@@ -365,7 +366,7 @@ $('#btnStart').onclick = async () => {
 
   let guide = null, hud = null, target = null;           // target: the moving creeper of the take, if it has a track
   if ($('#guideTake').value){
-    hud = new HudLayer(gl); hud.layout(+$('#guideUp').value, $('#guideFrame').checked);
+    hud = new HudLayer(gl); hud.layout(+$('#guideUp').value, $('#guideFrame').checked ? $('#guideDim').value / 100 : null);
     guide = new Guide(guideTakes, guideTakes.findIndex(k => k.id === $('#guideTake').value), {
       begin(take){ target = take.trackData ? new Target(gl, take.trackData) : null; resetTake(); startDate = new Date(); sessionInfo.startedLocal = localStamp(startDate); startRecorder(); },
       cancel(){ target = null; if (recorder && recorder.state !== 'inactive') recorder.stop(); recorder = null; resetTake(); },
@@ -607,6 +608,9 @@ $('#btnPreview').onclick = () => {
     if (t >= k.length) showGuide(); else drawHud(previewCtx, runState(k, t, null));
   }, 100);
 };
+$('#guideDim').value = store.get('qfa_guide_dim', '50');
+$('#guideDim').oninput = () => { store.set('qfa_guide_dim', $('#guideDim').value); $('#guideDimVal').textContent = `${$('#guideDim').value}%`; };
+$('#guideDim').oninput();
 $('#guideUp').value = store.get('qfa_guide_up', '21');
 $('#guideUpVal').textContent = `시선 위 ${$('#guideUp').value}°`;
 $('#guideUp').oninput = () => { store.set('qfa_guide_up', $('#guideUp').value); $('#guideUpVal').textContent = `시선 위 ${$('#guideUp').value}°`; };

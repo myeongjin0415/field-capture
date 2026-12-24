@@ -25,7 +25,7 @@ const V = {
   chain(...m){ return m.reduce((a, b) => V.mul(a, b)); },
 };
 const RAD = Math.PI / 180;
-const CAMERA_PITCH = -10.5 * RAD;        // the camera looks this much below the head
+const CAMERA_PITCH = CAMERA.pitch * RAD;        // the camera looks this much below the head
 
 class Target {
   constructor(gl, track){
