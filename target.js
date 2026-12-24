@@ -5,6 +5,7 @@
 // x = right, y = forward, z = up from the floor; yaw 0 = facing forward, + to the right (deg).
 //   creeper: [[t, x, y, z, yaw, swell 0..1], ...]   hits: [t, ...]   dead: t   hide: t
 //   item: {x, y, from, to}   player: [[t, x, y], ...] where the person should be   aim: [from, to] for the score
+//   show: [from, to] when to draw the crosshair (default: always)   shift: seconds this track was moved to fit a joined take
 
 const V = {
   /** Linear interpolation in a table sorted by its first column; angle = index of a column in degrees. */
@@ -109,7 +110,7 @@ class Target {
              problem: bad.length ? `${bad.join(', ')}번 타격이 크게 빗나감. 다시 찍기` : '' };
   }
   record(){
-    return { source:this.k.source, provisional:!!this.k.provisional, anchor:this.anchor, score:this.score(),
+    return { source:this.k.source, provisional:!!this.k.provisional, track_shift_s:this.k.shift || 0, anchor:this.anchor, score:this.score(),
              log:{ columns:['t_s','right_deg','up_deg','step_m','distance_m'], rows:this.log } };
   }
   /** While the creeper is in view, the panel stands above its head instead of above the line of sight. */
@@ -121,12 +122,13 @@ class Target {
   }
   hint(){ const s = this.now; return s && s.alive && Math.abs(s.step) > 0.35 ? (s.step > 0 ? '뒤로 ' : '앞으로 ') + Math.abs(s.step).toFixed(1) + 'm' : ''; }
 
-  draw(pose, layer){
+  draw(pose, layer, t){
     const s = this.now, gl = this.gl, items = [], head = pose.transform.matrix;
     const put = (shape, model, color, flat = 0, depth = true) => items.push({ shape, model, color, flat, depth });
     if (s && s.alive) this.creeper(s, put);
     else if (s) for (let i = 0; i < 2; i++) put('box', V.chain(V.move(...s.pos), V.rotY(s.t * 2 + i * 1.57), V.size(0.25, 0.25, 0.04)), [0.6, 0.6, 0.62, 1]);
     // crosshair of the final picture: the camera axis
+    const [from, to] = this.k.show || [-Infinity, Infinity]; if (!(t >= from && t <= to)) return;
     const cam = V.mul(head, V.rotX(CAMERA_PITCH)), on = s && Math.hypot(s.right, s.up) < 8;
     const col = on ? [0.45, 1, 0.55, 0.95] : [1, 1, 1, 0.8];
     put('box', V.chain(cam, V.move(0, 0, -1.5), V.size(0.07, 0.007, 0.001)), col, 1, false);

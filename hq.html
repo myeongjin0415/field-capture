@@ -554,7 +554,8 @@ $('#btnStart').onclick = async () => {
       const state = guide.update(now, pose ? pose.transform.position : null, sources);
       if (exitProgress > 0.17) state.now = filming ? '촬영 취소 중. 손을 떼면 계속' : '끝내는 중. 손을 떼면 계속';
       if (pose && target && guide.phase === 'run'){
-        target.update((now - guide.t0) / 1000, pose.transform.matrix); target.draw(pose, layer);
+        const t = (now - guide.t0) / 1000;
+        target.update(t, pose.transform.matrix); target.draw(pose, layer, t);
         const go = target.hint(); if (go && state.corner) state.corner = go;
         hud.draw(state, pose, layer, target.panel(+$('#guideUp').value));
       } else if (pose) hud.draw(state, pose, layer);
