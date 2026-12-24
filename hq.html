@@ -99,7 +99,7 @@
   <ul>
     <li><b>시작, 다시 찍기</b>: 오른손 집기 1초 뒤 떼기, 또는 트리거 짧게. 5초를 세는 동안 한 번 더 하면 취소</li>
     <li><b>다음 테이크</b>: 왼손 집기 1초 뒤 떼기, 또는 A/X</li>
-    <li><b>끝내기, 저장</b>: B/Y 1초, 또는 양손 집기 3초. 찍는 중에 한 손으로 물건을 오래 쥐어도 종료되지 않습니다</li>
+    <li><b>끝내기, 저장</b>: B/Y 1초, 또는 양손을 동시에 집어 3초. 양손 집기는 찍지 않을 때만 되므로, 찍는 중에 주먹을 쥐거나 물건을 들어도 종료되지 않습니다</li>
   </ul>
   <p class="muted">종료되면 파일이 자동으로 다운로드되고, 아래에도 링크가 생깁니다. Meta 메뉴로 나가도 같은 방식으로 저장됩니다.</p>
 </fieldset>
@@ -406,12 +406,20 @@ $('#btnStart').onclick = async () => {
   let selectHold = null;
   // With the guide on, a bare hand must pinch for about a second: picking up props also looks like a short pinch.
   const holds = new Map();
-  session.addEventListener('selectstart', e => { selectHold = performance.now(); holds.set(e.inputSource, selectHold); });
+  let rightPinch = -1;      // when the bare right hand last pinched: a left hand that curls along with it is not a command
+  const isRight = src => !!(src && src.hand && src.handedness === 'right');
+  session.addEventListener('selectstart', e => {
+    selectHold = performance.now(); holds.set(e.inputSource, selectHold);
+    if (isRight(e.inputSource)) rightPinch = selectHold;
+  });
   session.addEventListener('selectend', e => {
-    const src = e.inputSource, bare = !!(src && src.hand), held = performance.now() - (holds.get(src) ?? performance.now());
+    const src = e.inputSource, bare = !!(src && src.hand), started = holds.get(src) ?? performance.now(), held = performance.now() - started;
     holds.delete(src);
+    if (isRight(src)) rightPinch = performance.now();
     if (guide && guide.phase !== 'run'){
-      if (bare ? held >= 700 && held < 3000 : held < 700) guide.press(bare && src.handedness === 'left' ? 'next' : 'go', performance.now());
+      const along = bare && src.handedness === 'left' && (guide.phase === 'count' || rightPinch >= started || [...holds.keys()].some(isRight));
+      if (along) {}
+      else if (bare ? held >= 700 && held < 3000 : held < 700) guide.press(bare && src.handedness === 'left' ? 'next' : 'go', performance.now());
     } else if (held < 700) slate(bare ? 'pinch' : 'trigger');
     selectHold = null;
   });
@@ -498,7 +506,14 @@ $('#btnStart').onclick = async () => {
       }
     }
     byHold = anyBY ? (byHold ?? now) : null;
-    bothPinch = (hands === 2 && handsPinching === 2) ? (bothPinch ?? now) : null;
+    // With the guide on, resting or fist-shaped hands have their fingertips together too, so finishing needs a real pinch (select)
+    // of both hands, started together, and never works while a take is counting down or running.
+    let both = hands === 2 && handsPinching === 2;
+    if (both && guide){
+      const starts = [...holds].filter(([s]) => s.hand).map(([, t]) => t);
+      both = !guide.busy && starts.length === 2 && Math.abs(starts[0] - starts[1]) < 600;
+    }
+    bothPinch = both ? (bothPinch ?? now) : null;
 
     exitProgress = Math.max(
       byHold !== null ? (now - byHold) / 1000 : 0,
@@ -512,11 +527,12 @@ $('#btnStart').onclick = async () => {
     const layer = session.renderState.baseLayer;
     gl.bindFramebuffer(gl.FRAMEBUFFER, layer.framebuffer);
     if (now < flashUntil) gl.clearColor(1,1,1,1);
-    else if (exitProgress > 0.05) gl.clearColor(0.8, 0, 0, Math.min(0.65, exitProgress * 0.65));
+    else if (exitProgress > (guide ? 0.17 : 0.05)) gl.clearColor(0.8, 0, 0, Math.min(0.65, exitProgress * 0.65));
     else gl.clearColor(0,0,0,0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     if (guide){
       const state = guide.update(now, pose ? pose.transform.position : null, sources);
+      if (exitProgress > 0.17) state.corner = '끝내는 중. 손을 떼면 취소';
       if (pose && target && guide.phase === 'run'){
         target.update((now - guide.t0) / 1000, pose.transform.matrix); target.draw(pose, layer);
         const go = target.hint(); if (go && state.corner) state.corner = go;

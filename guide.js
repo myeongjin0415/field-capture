@@ -131,7 +131,7 @@ class Guide {
     if (this.phase === 'saving') return { phase:'saving', take:k, now:'저장 중', lines:[] };
     const nx = this.takes[(this.index + 1) % this.takes.length];
     const lines = ['오른손 집기 1초·트리거: ' + (this.phase === 'review' ? '다시 찍기' : '시작'),
-                   `왼손 집기 1초·A: 다음 테이크 (${nx.id})`, '양손 집기 3초·B 1초: 끝내기'];
+                   `왼손 집기 1초·A: 다음 테이크 (${nx.id})`, '양손 동시에 집기 3초·B 1초: 끝내기'];
     if (this.phase === 'review') return { phase:'review', take:k, corner:this.result.corner || '', now:this.result.problem || `${k.id} ${this.attempts[k.id]}번째 촬영 완료`,
       lines: this.result.note ? [this.result.note, ...lines.slice(0, 2)] : lines };
     return { phase:'ready', take:k, corner:inputs || '', now:k.setup || k.prep[0] || k.cues[0].do, lines };
